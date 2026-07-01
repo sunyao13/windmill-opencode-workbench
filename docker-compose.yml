@@ -1,0 +1,94 @@
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "${LOG_MAX_SIZE:-20m}"
+    max-file: "${LOG_MAX_FILE:-10}"
+    compress: "true"
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    shm_size: 1g
+    environment:
+      POSTGRES_DB: windmill
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d windmill"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *default-logging
+
+  windmill_server:
+    image: ${WM_IMAGE:-ghcr.io/windmill-labs/windmill:main}
+    pull_policy: always
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@db/windmill?sslmode=disable
+      MODE: server
+      BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - worker_logs:/tmp/windmill/logs
+    ports:
+      - "${HTTP_PORT:-8080}:8000"
+      - "${SMTP_PORT:-2525}:2525"
+    logging: *default-logging
+
+  windmill_worker:
+    build:
+      context: ./runner
+      args:
+        WM_IMAGE: ${WM_IMAGE:-ghcr.io/windmill-labs/windmill:main}
+    image: local/windmill-opencode-worker:latest
+    restart: unless-stopped
+    privileged: true
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@db/windmill?sslmode=disable
+      MODE: worker
+      WORKER_GROUP: opencode
+      FAVOR_UNSHARE_PID: "true"
+      KEEP_JOB_DIR: ${KEEP_JOB_DIR:-false}
+      OPENCODE_DISABLE_AUTOUPDATE: "true"
+      HTTP_PROXY: ${HTTP_PROXY:-}
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      NO_PROXY: ${NO_PROXY:-db,windmill_server,localhost,127.0.0.1}
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - worker_dependency_cache:/tmp/windmill/cache
+      - worker_logs:/tmp/windmill/logs
+      - opencode_data:/home/windmill/.local/share/opencode
+      - ./repos:/workspace/repos
+      - ./scripts:/opt/opencode-runner:ro
+    logging: *default-logging
+
+  windmill_worker_native:
+    image: ${WM_IMAGE:-ghcr.io/windmill-labs/windmill:main}
+    pull_policy: always
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@db/windmill?sslmode=disable
+      MODE: worker
+      WORKER_GROUP: native
+      NATIVE_MODE: "true"
+      SLEEP_QUEUE: "200"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - worker_logs:/tmp/windmill/logs
+    logging: *default-logging
+
+volumes:
+  db_data:
+  worker_dependency_cache:
+  worker_logs:
+  opencode_data:

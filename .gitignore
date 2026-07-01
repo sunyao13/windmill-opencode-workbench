@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+
+repos/
+data/
+logs/
+*.log
+
+local-image/assets/windmill-amd64
+local-image/assets/opencode-ai.tgz
+local-image/assets/*.tar
+local-image/assets/*.tgz
+!local-image/assets/.gitkeep
+
+.DS_Store
